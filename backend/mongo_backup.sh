@@ -1,48 +1,67 @@
 #!/bin/bash
 
-# === SCRIPT SETTINGS ===
-# Get the directory where this script is located
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+set -e
 
-# Load environment variables from .env
-if [ -f "$SCRIPT_DIR/.env" ]; then
-    MONGO_URI=$(grep -E '^MONGO_URI=' "$SCRIPT_DIR/.env" | cut -d '=' -f2-)
-else
-    echo "Error: .env file not found in $SCRIPT_DIR"
-    exit 1
-fi
+# === CONFIG ===
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="$SCRIPT_DIR/.env"
+BACKUP_DIR="$SCRIPT_DIR/uploads/DatabaseBackup"
 
-# Check if MONGO_URI is set
-if [ -z "$MONGO_URI" ]; then
-    echo "Error: MONGO_URI is not set in .env"
-    exit 1
-fi
-
-# Use the project directory as the folder where the script is located
-PROJECT_DIR="$SCRIPT_DIR"
-BACKUP_DIR="$PROJECT_DIR/DatabaseBackup"
 DATE=$(date +%F_%H-%M-%S)
 ARCHIVE_NAME="mongo_backup_$DATE.tar.gz"
 
-# === CREATE BACKUP FOLDER ===
-mkdir -p "$BACKUP_DIR"
+# === FIND MONGODUMP ===
+MONGODUMP="$(command -v mongodump || true)"
 
-# === DUMP DATABASE ===
-echo "Backing up MongoDB database..."
-mongodump --uri="$MONGO_URI" --out="$BACKUP_DIR/$DATE"
-
-# Check if dump was successful
-if [ ! -d "$BACKUP_DIR/$DATE" ]; then
-    echo "Error: mongodump failed. Backup folder not created."
+if [ -z "$MONGODUMP" ]; then
+    echo "ERROR: mongodump not found."
+    echo "Install MongoDB Database Tools first."
     exit 1
 fi
 
-# === COMPRESS BACKUP ===
-tar -czf "$BACKUP_DIR/$ARCHIVE_NAME" -C "$BACKUP_DIR" "$DATE"
+echo "Using mongodump: $MONGODUMP"
+
+# === LOAD MONGO URI ===
+if [ ! -f "$ENV_FILE" ]; then
+    echo "ERROR: .env file not found: $ENV_FILE"
+    exit 1
+fi
+
+MONGO_URI=$(grep -E '^MONGO_URI=' "$ENV_FILE" | cut -d'=' -f2-)
+
+if [ -z "$MONGO_URI" ]; then
+    echo "ERROR: MONGO_URI not found in .env"
+    exit 1
+fi
+
+# === CREATE BACKUP DIRECTORY ===
+mkdir -p "$BACKUP_DIR"
+
+# === BACKUP ===
+echo "Starting MongoDB backup..."
+
+"$MONGODUMP" \
+    --uri="$MONGO_URI" \
+    --out="$BACKUP_DIR/$DATE"
+
+# === COMPRESS ===
+echo "Compressing backup..."
+
+tar -czf "$BACKUP_DIR/$ARCHIVE_NAME" \
+    -C "$BACKUP_DIR" \
+    "$DATE"
+
+# === REMOVE UNCOMPRESSED BACKUP ===
 rm -rf "$BACKUP_DIR/$DATE"
-echo "Backup compressed to $ARCHIVE_NAME"
 
-# === CLEANUP OLD BACKUPS (keep last 7) ===
-ls -t $BACKUP_DIR/mongo_backup_* 2>/dev/null | sed -e '1,7d' | xargs -r rm -f
+# === CLEANUP: KEEP LAST 7 BACKUPS ===
+echo "Cleaning old backups..."
 
-echo "Backup completed successfully!"
+ls -t "$BACKUP_DIR"/mongo_backup_*.tar.gz 2>/dev/null \
+    | tail -n +8 \
+    | xargs -r rm -f
+
+echo "======================================"
+echo "MongoDB backup completed successfully"
+echo "Backup: $BACKUP_DIR/$ARCHIVE_NAME"
+echo "======================================"
