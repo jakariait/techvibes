@@ -1,4 +1,5 @@
 const Company = require("../models/CompanyModel");
+const unlinkImage = require("../utility/unlinkImage");
 
 const createCompany = (data) => Company.create(data);
 
@@ -6,13 +7,34 @@ const getAllCompanies = () => Company.find();
 
 const getCompanyById = (id) => Company.findById(id);
 
-const updateCompany = (id, data) =>
-  Company.findByIdAndUpdate(id, data, {
+const updateCompany = async (id, data) => {
+  const existing = await Company.findById(id);
+  if (!existing) return null;
+
+  const oldLogo = existing.companyLogo;
+
+  const updated = await Company.findByIdAndUpdate(id, data, {
     new: true,
     runValidators: true,
   });
 
-const deleteCompany = (id) => Company.findByIdAndDelete(id);
+  if (data.companyLogo && data.companyLogo !== oldLogo) {
+    await unlinkImage(oldLogo);
+  }
+
+  return updated;
+};
+
+const deleteCompany = async (id) => {
+  const existing = await Company.findById(id);
+  if (!existing) return null;
+
+  if (existing.companyLogo) {
+    await unlinkImage(existing.companyLogo);
+  }
+
+  return await Company.findByIdAndDelete(id);
+};
 
 module.exports = {
   createCompany,

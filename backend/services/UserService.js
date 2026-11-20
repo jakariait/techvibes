@@ -1,6 +1,7 @@
 const UserModel = require("../models/UserModel");
 const ProfileModel = require("../models/ProfileModel");
 const CompanyModel = require("../models/CompanyModel");
+const unlinkImage = require("../utility/unlinkImage");
 
 const userService = {
   createUser: async (userData) => await UserModel.create(userData),
@@ -35,7 +36,13 @@ const userService = {
     const user = await UserModel.findOne({ slug });
     if (!user) throw new Error("User not found");
 
-    await ProfileModel.deleteOne({ user: user._id });
+    const profile = await ProfileModel.findOne({ user: user._id });
+    if (profile) {
+      ["profilePhoto", "coverPhoto", "brandLogo"].forEach(async (field) => {
+        await unlinkImage(profile[field]);
+      });
+      await ProfileModel.deleteOne({ user: user._id });
+    }
     await UserModel.deleteOne({ _id: user._id });
 
     return { message: "User and profile deleted successfully" };
@@ -64,8 +71,20 @@ const userService = {
     const profile = await ProfileModel.findOne({ user: user._id });
     if (!profile) throw new Error("Profile not found");
 
+    const imageFields = ["profilePhoto", "coverPhoto", "brandLogo"];
+    const oldImages = {};
+    imageFields.forEach((field) => {
+      oldImages[field] = profile[field];
+    });
+
     Object.assign(profile, profileData);
     await profile.save();
+
+    imageFields.forEach(async (field) => {
+      if (profileData[field] && profileData[field] !== oldImages[field]) {
+        await unlinkImage(oldImages[field]);
+      }
+    });
 
     await profile.populate("lastUpdatedBy", "fullName email");
 

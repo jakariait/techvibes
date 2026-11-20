@@ -1,4 +1,5 @@
 const Gallery = require("../models/GalleryModel");
+const unlinkImage = require("../utility/unlinkImage");
 
 async function getGalleryByUserId(userId) {
   return await Gallery.findOne({ userId });
@@ -34,7 +35,9 @@ async function deleteImage(userId, imageFileName) {
   if (!gallery) throw new Error("Gallery not found.");
 
   gallery.galleryImages = gallery.galleryImages.filter(name => name !== imageFileName);
-  return await gallery.save();
+  await gallery.save();
+
+  await unlinkImage(imageFileName);
 }
 
 module.exports = {

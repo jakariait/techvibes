@@ -1,88 +1,36 @@
-import mongoose from "mongoose";
-import dotenv from "dotenv";
-import { fileURLToPath } from "url";
-import { dirname } from "path";
-import fs from "fs";
-import path from "path";
+const mongoose = require("mongoose");
+const dotenv = require("dotenv");
+const fs = require("fs");
+const path = require("path");
 
 // Models
-import CarouselModel from "../models/CarouselModel.js";
-import FeatureImageModel from "../models/FeatureImageModel.js";
-import GeneralInfoModel from "../models/GeneralInfoModel.js";
-import ProductModel from "../models/ProductModel.js";
-import UserModel from "../models/UserModel.js";
-import BlogModel from "../models/BlogModel.js";
-import ProfileModel from "../models/ProfileModel.js";
-import GalleryModel from "../models/GalleryModel.js";
-import CompanyModel from "../models/CompanyModel.js";
-
-// Setup __dirname for ES module
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+const ProfileModel = require("../models/ProfileModel");
+const GalleryModel = require("../models/GalleryModel");
+const CompanyModel = require("../models/CompanyModel");
+const UserProductGalleryModel = require("../models/UserProductGallery");
 
 // Load environment variables
 dotenv.config();
-
-// Connect to MongoDB
-await mongoose.connect(process.env.MONGO_URI, {
-  useNewUrlParser: true,
-  useUnifiedTopology: true,
-});
 
 // Set to collect used image filenames
 const usedImages = new Set();
 const addImage = (img) => {
   if (img && typeof img === "string") {
-    usedImages.add(img);
+    usedImages.add(path.basename(img));
   }
 };
 
 const collectUsedImages = async () => {
-  // Carousels
-  const carousels = await CarouselModel.find({}, "imgSrc");
-  carousels.forEach(({ imgSrc }) => addImage(imgSrc));
-
-  // Feature images
-  const features = await FeatureImageModel.find({}, "imgSrc");
-  features.forEach(({ imgSrc }) => addImage(imgSrc));
-
-  // General info logos
-  const infos = await GeneralInfoModel.find(
-    {},
-    "PrimaryLogo SecondaryLogo Favicon",
-  );
-  infos.forEach(({ PrimaryLogo, SecondaryLogo, Favicon }) => {
-    addImage(PrimaryLogo);
-    addImage(SecondaryLogo);
-    addImage(Favicon);
-  });
-
-  // Products
-  const products = await ProductModel.find({}, "thumbnailImage images");
-  products.forEach(({ thumbnailImage, images }) => {
-    addImage(thumbnailImage);
-    images?.forEach(addImage);
-  });
-
   // Profiles
   const profiles = await ProfileModel.find(
     {},
-    "profilePhoto galleryPhotos coverPhoto brandLogo",
+    "profilePhoto coverPhoto brandLogo",
   );
-  profiles.forEach(({ profilePhoto, galleryPhotos, coverPhoto, brandLogo }) => {
+  profiles.forEach(({ profilePhoto, coverPhoto, brandLogo }) => {
     addImage(profilePhoto);
     addImage(coverPhoto);
     addImage(brandLogo);
-    galleryPhotos?.forEach(addImage);
   });
-
-  // Users
-  const users = await UserModel.find({}, "userImage");
-  users.forEach(({ userImage }) => addImage(userImage));
-
-  // Blogs
-  const blogs = await BlogModel.find({}, "thumbnailImage");
-  blogs.forEach(({ thumbnailImage }) => addImage(thumbnailImage));
 
   // Company
   const company = await CompanyModel.find({}, "companyLogo");
@@ -91,42 +39,57 @@ const collectUsedImages = async () => {
   // Gallery
   const gallery = await GalleryModel.find({}, "galleryImages");
   gallery.forEach(({ galleryImages }) =>
-    galleryImages.forEach((image) => addImage(image)),
+    (galleryImages || []).forEach((image) => addImage(image)),
+  );
+
+  // User Product Gallery
+  const userProductGallery = await UserProductGalleryModel.find(
+    {},
+    "products.productImage",
+  );
+  userProductGallery.forEach(({ products }) =>
+    (products || []).forEach(({ productImage }) => addImage(productImage)),
   );
 };
 
-await collectUsedImages();
+const main = async () => {
+  const dryRun = process.argv.includes("--dry-run");
 
-const uploadsDir = path.join(__dirname, "../uploads");
+  await mongoose.connect(process.env.MONGO_URI);
 
-fs.readdir(uploadsDir, (err, allFiles) => {
-  if (err) {
-    console.error("❌ Failed to read uploads directory:", err);
-    process.exit(1);
-  }
+  await collectUsedImages();
 
-  const unusedFiles = allFiles.filter((file) => !usedImages.has(file));
-  let deletedCount = 0;
+  const uploadsDir = path.join(__dirname, "../uploads");
+  const allFiles = await fs.promises.readdir(uploadsDir, { withFileTypes: true });
+
+  const unusedFiles = allFiles
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .filter((file) => !usedImages.has(file));
 
   if (unusedFiles.length === 0) {
     console.log("✅ No unused images to delete. Uploads folder is clean.");
-    process.exit(0);
+    return;
   }
 
-  unusedFiles.forEach((file) => {
-    const fullPath = path.join(uploadsDir, file);
-    fs.unlink(fullPath, (err) => {
-      if (err) {
-        console.error(`❌ Failed to delete ${file}:`, err);
-      } else {
-        deletedCount++;
-        if (deletedCount === unusedFiles.length) {
-          console.log(
-            `✅ Cleanup complete. ${deletedCount} unused image(s) deleted.`,
-          );
-          process.exit(0);
-        }
-      }
-    });
-  });
-});
+  let deletedCount = 0;
+  for (const file of unusedFiles) {
+    try {
+      await fs.promises.unlink(path.join(uploadsDir, file));
+      deletedCount++;
+    } catch (err) {
+      console.error(`❌ Failed to delete ${file}:`, err);
+    }
+  }
+
+  console.log(
+    `✅ Cleanup complete. ${deletedCount} unused image(s) deleted.`,
+  );
+};
+
+main()
+  .catch((err) => {
+    console.error("❌ Cleanup failed:", err);
+    process.exitCode = 1;
+  })
+  .finally(() => mongoose.disconnect());
