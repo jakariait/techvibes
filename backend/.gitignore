@@ -138,4 +138,4 @@ dist
 .pnp.*
 
 # Ignore uploaded files
-uploads/
+#uploads/
